@@ -1,10 +1,11 @@
 //! 把中文语境里的半角标点转成全角。
 //!
-//! 转换范围(圆括号 () 故意不转,中英混排里半角更顺眼):
+//! 转换范围:
 //!
 //! ```text
 //! .  →  。      ,  →  ，      ;  →  ；
-//! :  →  ：      ?  →  ？      半角引号 → 弯引号( “ / ” )
+//! :  →  ：      ?  →  ？      (  →  （      )  →  ）
+//! 半角引号 → 弯引号( “ / “ )
 //! ```
 //!
 //! 只在中文语境里转换,并跳过容易误伤的区域:
@@ -16,10 +17,10 @@
 //! 判断规则(prev 取"已转换后的前一字符",故 "门"? 这类引号后的标点也能跟着转):
 //!
 //! ```text
-//! .        仅当前一字符是 CJK,且不与其它 . 相连(避免小数、dashboard.md、省略号)
-//! ; : ?    仅当紧邻中文上下文(前或后),避免 127.0.0.1:8080、a ? b
-//! ,        紧邻中文上下文,或"整行含中文且两侧无空格"(转 拦住),L1,保留 Features, WUDF / 1,000)
-//! "        成对转换:奇数个→开引号 “ ,偶数个→闭引号 ” (每行重新计数)
+//! .        仅当前一字符是中文上下文,且不与其它 . 相连(避免小数、dashboard.md、省略号)
+//! ; : ? ( )  仅当紧邻中文上下文(前或后),避免 127.0.0.1:8080、a ? b、function(arg)
+//! ,        紧邻中文上下文,或”整行含中文且两侧无空格”(转 拦住),L1,保留 Features, WUDF / 1,000)
+//! “        成对转换:奇数个→开引号 “ ,偶数个→闭引号 “ (每行重新计数)
 //! ```
 //!
 //! 已知限制:整行含中文时,未加反引号的裸英文 a,b 会被当中文逗号转;代码片段请放行内代码。
@@ -147,10 +148,7 @@ fn convert_line(line: &str) -> String {
                 out.push(if quote_open { '“' } else { '”' });
                 quote_open = !quote_open;
             }
-            '.' if prev.is_some_and(is_cjk) && prev != Some('.') && nxt != Some('.') => {
-                // 句号最保守:前一个字符必须是 CJK,且不能连着别的点,避免误伤小数/省略号/扩展名。
-                // `prev != Some('.') && nxt != Some('.')` 的意思是:
-                // 只要自己和相邻的点连成 `..` 或 `...`,就一律保持半角。
+            '.' if prev.is_some_and(is_ctx) && prev != Some('.') && nxt != Some('.') => {
                 out.push('。');
             }
             ',' if prev.is_some_and(is_ctx)
@@ -171,19 +169,12 @@ fn convert_line(line: &str) -> String {
                 // 同时保留 `!(数字 && 数字)` 这层排除,避免把 `1,000` 转坏。
                 out.push('，');
             }
-            // 分号/冒号/问号共用“前后紧邻中文语境”这条规则。
-            ';' if prev.is_some_and(is_ctx) || nxt.is_some_and(is_ctx) => {
-                // 例: `分号中文;继续`
-                out.push('；')
-            }
-            ':' if prev.is_some_and(is_ctx) || nxt.is_some_and(is_ctx) => {
-                // 例: `中文:说明` 或 `key:值`
-                out.push('：')
-            }
-            '?' if prev.is_some_and(is_ctx) || nxt.is_some_and(is_ctx) => {
-                // 例: `对吗?` 会转,`a ? b` 不会转。
-                out.push('？')
-            }
+            // 分号/冒号/问号/圆括号共用”前后紧邻中文语境”这条规则。
+            ';' if prev.is_some_and(is_ctx) || nxt.is_some_and(is_ctx) => out.push('；'),
+            ':' if prev.is_some_and(is_ctx) || nxt.is_some_and(is_ctx) => out.push('：'),
+            '?' if prev.is_some_and(is_ctx) || nxt.is_some_and(is_ctx) => out.push('？'),
+            '(' if prev.is_some_and(is_ctx) || nxt.is_some_and(is_ctx) => out.push('（'),
+            ')' if prev.is_some_and(is_ctx) || nxt.is_some_and(is_ctx) => out.push('）'),
             // 其他字符原样保留。
             other => out.push(other),
         }
@@ -323,7 +314,7 @@ mod tests {
     #[test]
     fn comma_no_space_line_has_cjk() {
         // 整行含中文、逗号两侧无空格时,即使右侧是英文 token,也按中文逗号处理。
-        assert_eq!(convert("拦住),L1 既是"), "拦住)，L1 既是");
+        assert_eq!(convert("拦住),L1 既是"), "拦住），L1 既是");
     }
 
     #[test]
@@ -455,6 +446,26 @@ mod tests {
             convert("全角破折号后—,这个逗号也该转"),
             "全角破折号后—，这个逗号也该转"
         );
+    }
+
+    #[test]
+    fn parens_in_cjk_context() {
+        assert_eq!(convert("中文(说明)继续"), "中文（说明）继续");
+    }
+
+    #[test]
+    fn parens_in_ascii_context() {
+        assert_eq!(convert("function(arg) works"), "function(arg) works");
+    }
+
+    #[test]
+    fn paren_open_before_cjk() {
+        assert_eq!(convert("see (中文说明)"), "see （中文说明）");
+    }
+
+    #[test]
+    fn period_after_closing_paren() {
+        assert_eq!(convert("中文(说明).继续"), "中文（说明）。继续");
     }
 
     #[test]

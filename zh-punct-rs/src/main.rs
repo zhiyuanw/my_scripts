@@ -29,6 +29,11 @@ struct Cli {
     // `--backup` 只在真正写回时才有意义。
     #[arg(long)]
     backup: bool,
+
+    /// 输出逐行 diff 明细
+    // 默认只输出最终汇总,避免批量处理时刷出过多内容。
+    #[arg(long, short)]
+    verbose: bool,
 }
 
 /// 在原路径末尾追加 `.bak`,不经过有损的 UTF-8 转换。
@@ -58,11 +63,13 @@ fn main() -> Result<()> {
         let conversion = process(&text);
         total_changes += conversion.changes.len();
 
-        // 先打印逐行 diff 预览,即使后面会写回,这里也照样输出。
-        for change in &conversion.changes {
-            println!("{}:{}", path.display(), change.lineno);
-            println!("  - {}", change.old);
-            println!("  + {}", change.new);
+        // 只有显式要求详细输出时,才打印逐行 diff 预览。
+        if cli.verbose {
+            for change in &conversion.changes {
+                println!("{}:{}", path.display(), change.lineno);
+                println!("  - {}", change.old);
+                println!("  + {}", change.new);
+            }
         }
 
         // 默认只预览;只有显式传 `--apply` 且确实有改动时才落盘。
